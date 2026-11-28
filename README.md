@@ -1,26 +1,14 @@
 # FedRobustBench
 
-**A lightweight, fully reproducible benchmark for studying adversarial robustness of Federated Learning (FL) systems.**
+**A lightweight, reproducible benchmark for studying adversarial robustness of Federated Learning (FL) systems.**
 
-FedRobustBench simulates federated training under data-poisoning and Byzantine (model-poisoning) attacks, and measures how far standard aggregation (FedAvg) and Byzantine-robust aggregation rules (coordinate-wise median, trimmed mean, Krum, Multi-Krum) can recover global-model quality.
+FedRobustBench simulates federated training under data-poisoning and Byzantine (model-poisoning) attacks and measures the effect of FedAvg and robust aggregation rules (coordinate-wise median, trimmed mean, Krum, Multi-Krum) on global-model quality.
 
 ---
 
-## 1. Motivation and origin
+## 1. Origin
 
-This project began as an analysis of an existing open-source repository, [`Adversarial_Robustness_of_FL_systems`](https://github.com/ElnathanTiokou/Adversarial_Robustness_of_FL_systems), which explores the same general research question — the robustness of Federated Learning to data- and model-poisoning attacks — using TensorFlow-Federated and the EMNIST dataset. That project was used only as **conceptual inspiration**; no code, wording, structure, or identifiers were copied. Where the original project had a real, working idea, FedRobustBench keeps the idea and rebuilds the engineering from scratch, addressing several concrete weaknesses identified during review:
-
-| Original project | Observed limitation | FedRobustBench's approach |
-|---|---|---|
-| Pinned to `tensorflow-federated==0.20.0`, an old, network-heavy, Colab-only dependency | Hard to install locally, not reproducible offline, version-locked to an unsupported release | Pure-NumPy FL core with zero heavyweight FL-framework dependency; runs anywhere Python + NumPy runs |
-| Uses EMNIST via `tff.simulation.datasets`, requiring a large network download on every fresh environment | Experiments cannot be reproduced offline or in restricted/CI environments | Uses scikit-learn's bundled `digits` dataset (real 8×8 handwritten-digit images, no download) |
-| Several notebooks contain incomplete/broken code (e.g. an `AbstractAttacker.get_attacked_clients` method that returns `self.` — a syntax error; `Dataset.partition_dataset` references `self.x_train`, which is never set; unresolved imports like `ABC`, `Set`) | Code does not run as-is; no tests; no CI | Every module is executable, covered by unit tests (20/20 passing, including a numerical gradient check on the backprop implementation), and runnable end-to-end from a single script |
-| Only one aggregation rule (implicit FedAvg via TFF) is available; "defense" is not actually implemented anywhere in the notebooks | No way to answer the project's own research question ("what are the weaknesses, and what can be recommended?") because there is nothing to compare FedAvg against | Five aggregation rules implemented and empirically compared: FedAvg, coordinate-wise median, trimmed mean, Krum, Multi-Krum |
-| No non-IID data partitioning logic is wired up (client sharding is a simple `sorted(client_ids)[:NUM_CLIENTS]` slice) | Real FL deployments are non-IID; ignoring this makes robustness results unrepresentative | Dirichlet label-skew partitioning (Hsu et al., 2019) with a tunable heterogeneity parameter `alpha` |
-| No results are saved in a structured, comparable way; no plots; no metrics beyond a raw `.npy` dump | Findings are not interpretable or presentable | CSV summary/history tables, matplotlib figures, and macro precision/recall/F1 in addition to accuracy |
-| No tests | No confidence that the pipeline (or an attack, or an aggregator) is implemented correctly | 20 unit tests, including a numerical gradient check, correctness properties for each aggregator (e.g. "median must stay close to the honest mean under outliers"), and attack-specific invariants |
-
-The result is a small but genuinely research-grade artifact: every experiment in `results/` was produced by actually running this code, end to end, with no network access — not hand-written or copied from elsewhere.
+The research direction was initially inspired by [`Adversarial_Robustness_of_FL_systems`](https://github.com/ElnathanTiokou/Adversarial_Robustness_of_FL_systems). FedRobustBench is a separate NumPy implementation.
 
 ## 2. Research question
 
@@ -40,7 +28,7 @@ See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) for the full specification. I
 - `backdoor_trigger` — a fixed bright-pixel patch is stamped into a subset of images, relabeled to a target class (BadNets-style, Gu et al., 2017).
 
 **Model / Byzantine poisoning** (`src/fedrobustbench/attacks/model_attacks.py`)
-- `sign_flip` — negates and amplifies the honest update (Fang et al., 2020).
+- `sign_flip` — submits `-5 × θ_local`: the sign inversion and scaling apply to the full locally trained parameter vector, not to its change from the global model.
 - `gaussian` — replaces the update with scaled Gaussian noise.
 - `zero_update` — a free-rider submits an all-zero update.
 - `constant_scaling` — amplifies an otherwise-honest update to dominate the aggregate mean.
@@ -51,9 +39,11 @@ See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) for the full specification. I
 
 ## 6. Results
 
-All numbers below are taken verbatim from `results/tables/summary.csv`, produced by `experiments/run_experiment.py` (30 simulated clients, Dirichlet `alpha=0.5`, 25 rounds, 50% client participation per round, seed=42). **No numbers in this section are hand-typed or estimated** — re-running the script reproduces them exactly (fixed seed, no network access required).
+All numbers in §6.1 and §6.2 come from `results/tables/summary.csv` (30 clients, Dirichlet `alpha=0.5`, 25 rounds, 50% participation, seed 42).
 
 ### 6.1 Label-flip attack (data poisoning)
+
+Each time a malicious client participates, its labels are redrawn at random among the wrong classes.
 
 | Malicious fraction | FedAvg accuracy | Median accuracy | Trimmed-mean accuracy |
 |---|---|---|---|
@@ -62,7 +52,7 @@ All numbers below are taken verbatim from `results/tables/summary.csv`, produced
 | 0.2 | 0.9472 | 0.9361 | 0.9444 |
 | 0.3 | 0.9500 | 0.9472 | 0.9389 |
 
-At the scale tested (30 clients, single-hidden-layer MLP, digits dataset), plain **label-flip data poisoning turns out to be a weak attack against sample-size-weighted FedAvg**: because each malicious client's *locally* trained update still partially fits genuine gradient structure (the poisoned labels are still internally consistent for that client's SGD), and updates are weighted-averaged across many clients, FedAvg does not collapse even at `f=0.3`. Interestingly, the robust aggregators (median, trimmed mean) show *slightly lower* accuracy than FedAvg here — they are not "wrong," but discarding/down-weighting legitimate non-IID client diversity has a small cost when there is no strong attack to defend against. This is a genuine, useful finding: **robust aggregation is not free, and its benefit is attack-dependent** (see §6.2 for the attack where it matters enormously).
+No marked degradation of FedAvg is observed. Across 10 seeds, there is no clear separation between the three rules. The robust rules were not run without an attack.
 
 ![Label-flip robustness](results/figures/labelflip_robustness.png)
 
@@ -75,7 +65,7 @@ At the scale tested (30 clients, single-hidden-layer MLP, digits dataset), plain
 | 0.2 | 0.1000 | 0.8333 | 0.9556 |
 | 0.3 | 0.1222 | 0.8250 | 0.9500 |
 
-Here the contrast is stark: an amplified sign-flip attack **collapses FedAvg to near-random accuracy (~10-30%, vs. a 10-class random baseline of 10%)** with as few as 10% malicious clients, because a handful of large-magnitude, oppositely-signed updates dominate the weighted mean. Both Krum-family defenses recover most of the accuracy; **Multi-Krum in particular is essentially unaffected up to `f=0.3`** (0.95 vs. 0.947 baseline), because it explicitly selects updates by pairwise proximity to their neighbours and discards statistical outliers before averaging.
+The parameter-level sign flip reduces FedAvg to 10.0–29.4% accuracy. Krum recovers much of the lost accuracy and Multi-Krum stays close to the attack-free baseline. Median and trimmed mean were not tested against this attack.
 
 ![Sign-flip robustness](results/figures/signflip_robustness.png)
 
@@ -83,13 +73,20 @@ Here the contrast is stark: an amplified sign-flip attack **collapses FedAvg to 
 
 ![Convergence under label-flip](results/figures/convergence_labelflip_f0.3.png)
 
-### 6.4 Takeaways
+### 6.4 Takeaways and robustness checks
 
-1. **Attack type matters far more than attack fraction.** A data-poisoning attack (label flip) that keeps each client's local gradients internally consistent is comparatively harmless to FedAvg at this scale; a Byzantine model-poisoning attack (sign flip) is catastrophic even at low fractions.
-2. **Robust aggregation has a trade-off.** Median/trimmed-mean cost a small amount of accuracy under benign or weak-attack conditions (§6.1) but provide large, decisive protection under strong Byzantine attacks (§6.2, via Krum/Multi-Krum).
-3. **Multi-Krum outperformed single-Krum** in every tested condition, consistent with the original Blanchard et al. (2017) analysis: averaging several vetted candidates reduces variance versus committing to a single client's update each round.
+- The two attacks differ in access, magnitude and mechanism, so these results do not show that model poisoning is generally stronger than data poisoning.
+- The five rules cannot be ranked overall, since not every rule was tested against both attacks.
+- Multi-Krum outperformed Krum in the sign-flip scenarios (reference run, and on average over 10 seeds).
+- With the sign flip applied to the parameter change instead (seed 42 only), FedAvg reaches 76.1% at `f=0.1` (versus 29.4%) and 10.0% at `f=0.2` and `f=0.3`.
 
-These are exploratory results on one dataset/model/seed and should not be over-generalized — see §10 (Limitations).
+To reproduce the 10-seed and alternative sign-flip checks:
+
+```bash
+python experiments/robustness_checks.py .
+```
+
+These are exploratory results on one small dataset and one model (see §11).
 
 ## 7. Technology stack
 
@@ -100,7 +97,7 @@ These are exploratory results on one dataset/model/seed and should not be over-g
 - **pandas** *(optional)* — convenient inspection of `results/tables/*.csv`.
 - **pytest / unittest** — test suite (works with plain `unittest`, `pytest` optional).
 
-No GPU is required; a full 19-scenario experiment sweep (25 rounds each) runs in under 30 seconds on a single CPU core.
+No GPU is required; a full 19-scenario experiment sweep (25 rounds each) takes about 30 seconds on a CPU.
 
 ### Installation
 
@@ -177,7 +174,8 @@ fedrobustbench/
 │       ├── data_attacks.py  # label flip, targeted flip, noise, deletion, backdoor
 │       └── model_attacks.py # sign flip, gaussian, zero-update, constant scaling
 ├── experiments/
-│   └── run_experiment.py    # end-to-end experiment sweep, tables + figures
+│   ├── run_experiment.py    # end-to-end experiment sweep, tables + figures
+│   └── robustness_checks.py # 10 seeds + alternative sign flip
 ├── tests/
 │   ├── test_model.py
 │   ├── test_aggregation.py
@@ -189,8 +187,8 @@ fedrobustbench/
 
 ## 11. Limitations
 
-- Results are on one dataset (`digits`, a small, comparatively easy 10-class task), one model (a single-hidden-layer MLP), one seed set, and one client-count/participation regime; they illustrate the *mechanics* of these attacks/defenses well but should not be read as absolute robustness guarantees for other settings.
-- `Krum`/`Multi-Krum` are evaluated with the true number of Byzantine clients known to the defender (a favorable assumption for the defense); robustness to a misestimated bound is not yet measured.
+- Results are on one dataset (`digits`, a small, comparatively easy 10-class task), one model (a single-hidden-layer MLP), a single reference seed (plus a 10-seed check), and one client-count/participation regime; they are exploratory and should not be read as absolute robustness guarantees for other settings.
+- `Krum`/`Multi-Krum` are evaluated with the true number of malicious clients sampled in each round known to the defender (a favorable assumption for the defense); robustness to a misestimated bound is not yet measured. At `f=0.3`, the condition `2b+2<n` from Krum's analysis does not hold in 2 of 25 rounds.
 - Only a static, non-adaptive adversary is modeled (see `docs/THREAT_MODEL.md`).
 - The backdoor attack and `attack_success_rate` metric are implemented and unit-tested but not yet included in the main experiment sweep in `experiments/run_experiment.py`.
 - No differential privacy or secure-aggregation baselines are included.
@@ -207,11 +205,10 @@ fedrobustbench/
 - McMahan, B. et al. (2017). *Communication-Efficient Learning of Deep Networks from Decentralized Data.* AISTATS.
 - Blanchard, P. et al. (2017). *Machine Learning with Adversaries: Byzantine Tolerant Gradient Descent.* NeurIPS. (Krum, Multi-Krum)
 - Yin, D. et al. (2018). *Byzantine-Robust Distributed Learning: Towards Optimal Statistical Rates.* ICML. (coordinate-wise median, trimmed mean)
+- Li, L. et al. (2019). *RSA: Byzantine-Robust Stochastic Aggregation Methods for Distributed Learning from Heterogeneous Datasets.* AAAI. (sign-flipping attacks)
 - Fang, M. et al. (2020). *Local Model Poisoning Attacks to Byzantine-Robust Federated Learning.* USENIX Security.
 - Gu, T. et al. (2017). *BadNets: Identifying Vulnerabilities in the Machine Learning Model Supply Chain.* (backdoor trigger attack)
 - Hsu, T.-M. H. et al. (2019). *Measuring the Effects of Non-Identical Data Distribution for Federated Visual Classification.* (Dirichlet non-IID partitioning)
-
-Conceptual origin: [`Adversarial_Robustness_of_FL_systems`](https://github.com/ElnathanTiokou/Adversarial_Robustness_of_FL_systems) (used only as a starting point for the research direction; no code or text reused — see §1).
 
 ## License
 
