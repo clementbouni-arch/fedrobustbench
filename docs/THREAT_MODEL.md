@@ -47,10 +47,9 @@
 - The defender chooses the aggregation rule (FedAvg, coordinate-wise
   median, trimmed mean, Krum, Multi-Krum). Byzantine-robust rules that
   require an assumed bound on the number of attackers (`Krum`,
-  `Multi-Krum`) are given the *true* number of malicious clients in this
-  benchmark's default configuration, which is a best case for the defense;
-  `results/tables/summary.csv` reports this explicitly so readers can judge
-  sensitivity to a misestimated bound in follow-up experiments.
+  `Multi-Krum`) are given the *true* number of malicious clients sampled in
+  each round, which is a favourable assumption for the defense. Sensitivity to
+  a misestimated bound is not yet measured.
 
 ## Explicit non-goals / limitations
 
