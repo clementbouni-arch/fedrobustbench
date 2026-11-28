@@ -9,8 +9,8 @@ import numpy as np
 
 
 def sign_flip(update: np.ndarray, rng: np.random.Generator, honest_update: np.ndarray, multiplier: float = 5.0) -> np.ndarray:
-    """Negate and scale the honest update, actively steering the global
-    model away from the direction of correct learning (Fang et al., 2020)."""
+    """Negate and scale the vector passed in. In server.py this is the full
+    locally trained parameter vector, not its change from the global model."""
     return -multiplier * honest_update
 
 
